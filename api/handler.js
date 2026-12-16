@@ -24,6 +24,7 @@ const CONFIG = {
     UPLOAD_TIMEOUT: 25000,              // 中转上传超时 25s
     TWEET_CACHE_MS: 10 * 60 * 1000,
     SIZE_CACHE_MS: 30 * 60 * 1000,
+    DEDUPE_COOLDOWN_MS: 15 * 1000,      // 同会话同推文 15 秒防重熔断
     MAX_CACHE: 500,
     HEAD_CONCURRENCY: 4
 };
@@ -246,7 +247,7 @@ function buildCaption(tweet, options = {}) {
 }
 
 // ======================
-// LRU 缓存机制
+// LRU 缓存机制 & 防重熔断
 // ======================
 function cacheSet(cache, key, value) {
     if (cache.size >= CONFIG.MAX_CACHE) {
@@ -255,6 +256,8 @@ function cacheSet(cache, key, value) {
     }
     cache.set(key, value);
 }
+
+const recentProcessed = new Map();
 
 // ======================
 // 推文数据获取与缓存（FxTwitter 主源 + VxTwitter 自动备用源）
@@ -770,6 +773,22 @@ export default async function handler(req, res) {
     const chatId = msg.chat.id;
     const messageId = msg.message_id;
 
+    // 防止机器人处理自己发出的频道消息/按钮消息导致死循环
+    const isForwarded = Boolean(msg.forward_origin || msg.forward_date || msg.forward_from || msg.forward_from_chat);
+    const isBotOwnOutput =
+        msg.from?.is_bot ||
+        (!isForwarded && (
+            Boolean(msg.reply_markup) ||
+            text.includes('──────────') ||
+            text.includes('解析失败：') ||
+            text.includes('画质清单') ||
+            text.includes('X/Twitter 视频解析机器人')
+        ));
+    if (isBotOwnOutput) {
+        reqTimer.end('机器人自身消息，跳过');
+        return res.status(200).send('OK');
+    }
+
     if (text === '/start') {
         await tg('sendMessage', {
             chat_id: chatId,
@@ -788,6 +807,15 @@ export default async function handler(req, res) {
         reqTimer.end('未找到 Twitter/X 链接，忽略');
         return res.status(200).send('OK');
     }
+
+    // 15 秒同会话同推文防重熔断
+    const dedupeKey = `${chatId}:${tweetId}`;
+    const lastTime = recentProcessed.get(dedupeKey);
+    if (lastTime && Date.now() - lastTime < CONFIG.DEDUPE_COOLDOWN_MS) {
+        reqTimer.end(`推文 [${tweetId}] 15秒内已处理，防重跳过`);
+        return res.status(200).send('OK');
+    }
+    cacheSet(recentProcessed, dedupeKey, Date.now());
 
     try {
         const cacheData = await getTweet(tweetId);
