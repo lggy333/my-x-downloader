@@ -193,7 +193,7 @@ function prepareDisplayVariants(variants) {
 // 消息文案生成（自动截断，防止媒体 caption 超 1024 字符报错）
 // ======================
 function buildCaption(tweet, options = {}) {
-    const { variant = null, isManual = false, autoSelected = false, maxLength = 4096 } = options;
+    const { variant = null, isManual = false, maxLength = 4096 } = options;
     const screenName = tweet.author?.screen_name || 'i';
     const authorName = tweet.author?.name || screenName;
     const authorLink = `https://x.com/${screenName}`;
@@ -222,9 +222,8 @@ function buildCaption(tweet, options = {}) {
     headerLines.push('──────────');
 
     const footerLines = [];
-    if (variant) {
-        if (isManual) footerLines.push(`\n⚙️ <i>手动指定投递画质: ${variant.label}</i>`);
-        else if (autoSelected) footerLines.push(`\n💡 <i>画质已智能适配调整至: ${variant.label}</i>`);
+    if (variant && isManual) {
+        footerLines.push(`\n⚙️ <i>手动指定投递画质: ${variant.label}</i>`);
     }
 
     const header = headerLines.join('\n');
